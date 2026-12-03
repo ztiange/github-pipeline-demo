@@ -81,3 +81,4 @@ git push -u origin main
 - GitHub 托管的 runner 是一次性的，"部署"在这里退化为 *在 runner 上启动制品并做冒烟验证*，作业结束服务即消失。要接真实环境，只改 `scripts/deploy.sh` 里启动服务的那一行（换成 `scp` + `ssh`、`kubectl apply`、发布到 GitHub Pages 或云主机），等待就绪、失败退出、冒烟验证都不用动。
 - 制品名按 `github.sha` 命名，所以回滚时要填**产出该制品的那次运行的提交号**，填错会下载不到制品而失败——这本身也是一次"部署失败要能看见"的演示。
 - 没有引入任何第三方 action，只用了 `actions/checkout`、`actions/setup-node`、`actions/upload-artifact`、`actions/download-artifact`，三分钟能讲完。
+- 课堂演示时可用 `gh run rerun <run-id> --job <job-id>` 单独重跑某个阶段，验证“下游从制品库取同一份包”而不重新构建。
