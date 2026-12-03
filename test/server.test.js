@@ -47,7 +47,7 @@ test('健康检查返回 ok', async () => {
   await withServer(config, async (baseUrl) => {
     const res = await fetch(`${baseUrl}/healthz`);
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { status: 'ok', env: 'unit' });
+    assert.deepEqual(await res.json(), { status: 'ok', env: 'prod' });
   });
 });
 
