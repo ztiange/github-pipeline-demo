@@ -1,0 +1,65 @@
+name: 回滚（重放旧制品）
+
+# 回滚不是"反向操作"，而是把某次成功运行产出的旧制品重新部署一遍。
+# 因此发布与回滚走的是同一条路径：同一个部署脚本、同一个冒烟测试。
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 产出目标制品的流水线运行 ID（Actions 运行页地址中的数字）
+        required: true
+        type: string
+      version:
+        description: 要重放的版本标识（通常是被回滚到的那个提交号）
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read # 跨运行下载制品需要读取 Actions 的权限
+
+jobs:
+  redeploy:
+    name: 重新部署旧版本
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production # 回滚同样要经过生产环境的审批
+    env:
+      ARTIFACT_NAME: hello-app-${{ inputs.version }}
+    steps:
+      # 手工输入是不可信数据：先校验格式，再拿去拼制品名
+      - name: 校验输入
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "run_id 必须是纯数字" >&2; exit 1; }
+          [[ "$VERSION" =~ ^[0-9a-f]{7,40}$ ]] || { echo "version 必须是提交号（7-40 位十六进制）" >&2; exit 1; }
+
+      - name: 从历史运行中下载旧制品
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: dist
+
+      - name: 解包制品
+        run: |
+          mkdir -p "$RUNNER_TEMP/app-under-test"
+          tar -xzf "dist/${ARTIFACT_NAME}.tar.gz" -C "$RUNNER_TEMP/app-under-test"
+
+      - name: 用同一个脚本重新部署
+        working-directory: ${{ runner.temp }}/app-under-test
+        env:
+          PORT: '8080'
+          APP_VERSION: ${{ inputs.version }}
+          APP_GREETING: ${{ vars.PROD_GREETING }}
+        run: bash scripts/deploy.sh production
+
+      - name: 冒烟验证
+        working-directory: ${{ runner.temp }}/app-under-test
+        env:
+          APP_GREETING: ${{ vars.PROD_GREETING }}
+        run: bash scripts/smoke.sh http://127.0.0.1:8080 "${APP_GREETING:-Hello, World}"

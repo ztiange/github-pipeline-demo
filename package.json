@@ -1,0 +1,16 @@
+{
+  "name": "github-pipeline-demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Hello world 级别的 GitHub Actions 部署流水线示例",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "APP_ENV=local APP_VERSION=dev node app/server.js",
+    "test": "node --test",
+    "deploy:test": "APP_VERSION=dev bash scripts/deploy.sh test && bash scripts/smoke.sh http://127.0.0.1:8080",
+    "deploy:prod": "APP_VERSION=dev bash scripts/deploy.sh production && bash scripts/smoke.sh http://127.0.0.1:8080"
+  }
+}

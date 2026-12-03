@@ -1,0 +1,116 @@
+name: 部署流水线
+
+# 每次变更都触发一次流水线；PR 只走到构建，合入 main 才进入部署阶段。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一分支只保留最新一次流水线：旧提交的结果不再覆盖新提交。
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 制品按提交号命名：一个提交只产出一份制品，后面的阶段都复用它。
+  ARTIFACT_NAME: hello-app-${{ github.sha }}
+
+jobs:
+  # ── 提交阶段：编译、单元测试、产出唯一制品 ──────────────────
+  build:
+    name: 构建 · 测试 · 产出制品
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 单元测试
+        run: npm test
+
+      - name: 打包制品（只打一次）
+        run: |
+          mkdir -p dist
+          tar -czf "dist/${ARTIFACT_NAME}.tar.gz" app scripts package.json
+          ls -lh "dist/${ARTIFACT_NAME}.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: dist/${{ env.ARTIFACT_NAME }}.tar.gz
+          retention-days: 30
+
+  # ── 验收测试阶段：同一份制品部署到测试环境并冒烟验证 ────────
+  deploy-test:
+    name: 部署到测试环境 · 冒烟测试
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: test
+    steps:
+      - name: 下载构建阶段的制品
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: dist
+
+      - name: 解包制品
+        run: |
+          mkdir -p "$RUNNER_TEMP/app-under-test"
+          tar -xzf "dist/${ARTIFACT_NAME}.tar.gz" -C "$RUNNER_TEMP/app-under-test"
+
+      - name: 部署到测试环境（同一个脚本，环境名作参数）
+        working-directory: ${{ runner.temp }}/app-under-test
+        env:
+          PORT: '8080'
+          APP_VERSION: ${{ github.sha }}
+          APP_GREETING: ${{ vars.TEST_GREETING }}
+        run: bash scripts/deploy.sh test
+
+      - name: 冒烟测试
+        working-directory: ${{ runner.temp }}/app-under-test
+        env:
+          APP_GREETING: ${{ vars.TEST_GREETING }}
+        run: bash scripts/smoke.sh http://127.0.0.1:8080 "${APP_GREETING:-Hello, World}"
+
+  # ── 生产发布：人工审批后，用同一份制品、同一个脚本 ──────────
+  deploy-prod:
+    name: 生产发布（需人工确认）
+    needs: deploy-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production # 环境保护规则在这里拦截：需要审批才能继续
+    steps:
+      - name: 下载同一份制品
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: dist
+
+      - name: 解包制品
+        run: |
+          mkdir -p "$RUNNER_TEMP/app-under-test"
+          tar -xzf "dist/${ARTIFACT_NAME}.tar.gz" -C "$RUNNER_TEMP/app-under-test"
+
+      - name: 部署到生产环境（同一个脚本，仅配置不同）
+        working-directory: ${{ runner.temp }}/app-under-test
+        env:
+          PORT: '8080'
+          APP_VERSION: ${{ github.sha }}
+          APP_GREETING: ${{ vars.PROD_GREETING }}
+        run: bash scripts/deploy.sh production
+
+      - name: 部署后冒烟验证
+        working-directory: ${{ runner.temp }}/app-under-test
+        env:
+          APP_GREETING: ${{ vars.PROD_GREETING }}
+        run: bash scripts/smoke.sh http://127.0.0.1:8080 "${APP_GREETING:-Hello, World}"
